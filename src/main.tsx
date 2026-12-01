@@ -33,7 +33,7 @@ import {
   Users,
   Wrench
 } from "lucide-react";
-import { analyzeProfileWithDeepSeek, generateProposalWithDeepSeek } from "./deepseek";
+import { analyzeProfileWithDeepSeek, generateProposalWithDeepSeek, lookupApolloProfile } from "./deepseek";
 import { defaultProposal } from "./sampleData";
 import { deleteStoredGuest, loadGuests, loadProposal, recordProposalView, saveGuest, slugify, updateStoredGuest } from "./storage";
 import { Guest, PipelineStatus, ProposalContent, ProposalTemplate, ghostedStatus, pipelineStatuses } from "./types";
@@ -85,9 +85,9 @@ const emptyGeneratorDraft: GeneratorDraft = {
   pdfText: "",
   selectedTemplate: "Distribution",
   recommendedTemplate: "Distribution",
-  recommendationReason: "Upload a LinkedIn PDF to get a stronger recommendation.",
+  recommendationReason: "Find a guest or add a LinkedIn PDF for a stronger recommendation.",
   researchSignals: [],
-  confidence: "Waiting for profile"
+  confidence: "Awaiting profile lookup"
 };
 
 function App() {
@@ -625,6 +625,9 @@ function GeneratorCard({
   const [company, setCompany] = useState("");
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [photoUrl, setPhotoUrl] = useState("");
+  const [apolloPhotoUrl, setApolloPhotoUrl] = useState("");
+  const [apolloProfileText, setApolloProfileText] = useState("");
+  const [matchedLinkedinUrl, setMatchedLinkedinUrl] = useState("");
   const [pdfName, setPdfName] = useState("");
   const [pdfText, setPdfText] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState<ProposalTemplate>("Distribution");
@@ -638,16 +641,65 @@ function GeneratorCard({
       role,
       company,
       linkedinUrl,
-      photoUrl,
+      photoUrl: photoUrl || apolloPhotoUrl,
       pdfName,
       pdfText,
       selectedTemplate
     });
     onDraftChange(profileResearch ? { ...localDraft, ...profileResearch } : localDraft);
-  }, [company, linkedinUrl, name, onDraftChange, pdfName, pdfText, photoUrl, profileResearch, role, selectedTemplate]);
+  }, [apolloPhotoUrl, company, linkedinUrl, name, onDraftChange, pdfName, pdfText, photoUrl, profileResearch, role, selectedTemplate]);
+
+  async function findGuest() {
+    if (!linkedinUrl.trim()) {
+      setError("Add a LinkedIn profile URL first.");
+      return;
+    }
+    setBusy("Finding guest");
+    setError("");
+    try {
+      const profile = await lookupApolloProfile(linkedinUrl);
+      setName(profile.name);
+      setRole(profile.role);
+      setCompany(profile.company);
+      setLinkedinUrl(profile.linkedinUrl);
+      setApolloPhotoUrl(profile.photoUrl);
+      setApolloProfileText(profile.profileText);
+      setMatchedLinkedinUrl(profile.linkedinUrl);
+      const recommendedTemplate = recommendProposalTemplate({ role: profile.role, company: profile.company, pdfText: profile.profileText });
+      setSelectedTemplate(recommendedTemplate);
+      setProfileResearch({
+        recommendedTemplate,
+        recommendationReason: proposalTemplates.find((item) => item.template === recommendedTemplate)?.promise || "Based on the matched profile.",
+        researchSignals: profile.profileText.split("\n").slice(1, 6),
+        confidence: `${profile.confidence === "high" ? "High" : "Medium"}-confidence Apollo match`
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not find this guest.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function changeLinkedinUrl(value: string) {
+    if (matchedLinkedinUrl) {
+      setName("");
+      setRole("");
+      setCompany("");
+    }
+    setLinkedinUrl(value);
+    setPdfName("");
+    setPdfText("");
+    setApolloPhotoUrl("");
+    setApolloProfileText("");
+    setMatchedLinkedinUrl("");
+    setProfileResearch(undefined);
+  }
 
   async function handlePdf(file?: File) {
     if (!file) return;
+    setApolloPhotoUrl("");
+    setApolloProfileText("");
+    setMatchedLinkedinUrl("");
     setBusy("Extracting PDF");
     setError("");
     try {
@@ -750,7 +802,7 @@ function GeneratorCard({
         name: safeName,
         role: safeRole,
         company: safeCompany,
-        linkedinText: pdfText || `${safeName} ${safeRole} ${safeCompany} ${linkedinUrl}`,
+        linkedinText: [apolloProfileText, pdfText].filter(Boolean).join("\n\n") || `${safeName} ${safeRole} ${safeCompany} ${linkedinUrl}`,
         template: selectedTemplate
       });
       const now = new Date().toISOString();
@@ -764,7 +816,7 @@ function GeneratorCard({
         notes: "",
         status: "Reach Out",
         photoUrl:
-          photoUrl ||
+          photoUrl || apolloPhotoUrl ||
           `https://ui-avatars.com/api/?name=${encodeURIComponent(safeName)}&background=1b2a55&color=fff`,
         pdfName,
         pdfText,
@@ -781,6 +833,9 @@ function GeneratorCard({
       setCompany("");
       setLinkedinUrl("");
       setPhotoUrl("");
+      setApolloPhotoUrl("");
+      setApolloProfileText("");
+      setMatchedLinkedinUrl("");
       setPdfName("");
       setPdfText("");
       setSelectedTemplate("Distribution");
@@ -797,9 +852,20 @@ function GeneratorCard({
       <div className="panel-heading">
         <div>
           <h2>Guest details</h2>
-          <p>Name, role, and company are required.</p>
+          <p>Find a guest by LinkedIn URL, then review their details.</p>
         </div>
       </div>
+      <div className="linkedin-lookup">
+        <label>
+          LinkedIn profile URL
+          <input value={linkedinUrl} onChange={(event) => changeLinkedinUrl(event.target.value)} placeholder="https://linkedin.com/in/..." disabled={Boolean(busy)} />
+        </label>
+        <button className="secondary-button" type="button" onClick={findGuest} disabled={Boolean(busy) || Boolean(matchedLinkedinUrl) || !linkedinUrl.trim()}>
+          {busy === "Finding guest" ? <Loader2 className="spin" size={16} /> : matchedLinkedinUrl ? <Check size={16} /> : <Search size={16} />}
+          {matchedLinkedinUrl ? "Guest found" : "Find guest"}
+        </button>
+      </div>
+      <p className="lookup-note">Apollo may use a credit on a match. No phone or personal-email lookup.</p>
       <div className="field-grid">
         <label>
           Guest name
@@ -812,10 +878,6 @@ function GeneratorCard({
         <label>
           Company
           <input value={company} onChange={(event) => setCompany(event.target.value)} placeholder="AI Infra Co." />
-        </label>
-        <label>
-          LinkedIn URL
-          <input value={linkedinUrl} onChange={(event) => setLinkedinUrl(event.target.value)} placeholder="https://linkedin.com/in/..." />
         </label>
       </div>
       <div className="generator-subheading">
@@ -830,7 +892,7 @@ function GeneratorCard({
         </label>
         <label className="upload-drop">
           <Upload size={18} />
-          <span>{photoUrl ? "Photo attached" : "Add guest photo"}</span>
+          <span>{photoUrl ? "Photo attached" : apolloPhotoUrl ? "Replace guest photo" : "Add guest photo"}</span>
           <input type="file" accept="image/*" onChange={(event) => handlePhoto(event.target.files?.[0])} />
         </label>
       </div>
@@ -891,9 +953,9 @@ function analyzeDraftProfile(input: Omit<GeneratorDraft, "recommendedTemplate" |
     recommendedTemplate,
     recommendationReason: hasProfile
       ? template?.promise || "This template best matches the available profile context."
-      : "Upload a LinkedIn PDF to get a stronger recommendation.",
+      : "Find a guest or add a LinkedIn PDF for a stronger recommendation.",
     researchSignals,
-    confidence: input.pdfText ? `${input.pdfText.length.toLocaleString()} PDF characters analyzed` : "Waiting for LinkedIn PDF"
+    confidence: input.pdfText ? `${input.pdfText.length.toLocaleString()} PDF characters analyzed` : "Awaiting profile lookup"
   };
 }
 
@@ -997,7 +1059,7 @@ function buildResearchSignals(input: Pick<GeneratorDraft, "name" | "role" | "com
   if (/\b(scale|millions|orders|latency|infrastructure|platform|commerce|fintech|logistics|reliability|systems)\b/i.test(lower)) {
     signals.push(findLine(text, /\b(scale|millions|orders|latency|infrastructure|platform|commerce|fintech|logistics|reliability|systems)\b/i) || "Operating context suggests production lessons worth unpacking");
   }
-  if (input.linkedinUrl) signals.push("LinkedIn URL added for profile-specific context");
+  if (input.linkedinUrl) signals.push("LinkedIn URL entered; profile lookup not yet completed");
 
   return Array.from(new Set(signals)).slice(0, 5);
 }
@@ -1059,7 +1121,7 @@ function DraftResearchPanel({ draft }: { draft: GeneratorDraft }) {
         {draft.photoUrl ? <img src={draft.photoUrl} alt={draft.name || "Guest"} /> : <div className="avatar-placeholder"><Users size={18} /></div>}
         <div>
           <p className="eyebrow">Guest research</p>
-          <h2>{draft.name || "Upload a profile"}</h2>
+          <h2>{draft.name || "Find a guest"}</h2>
           <p>{[draft.role, draft.company].filter(Boolean).join(" · ") || draft.confidence}</p>
         </div>
       </div>

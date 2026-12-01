@@ -312,6 +312,25 @@ img {
   margin-top: 16px;
 }
 
+.linkedin-lookup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.linkedin-lookup .secondary-button {
+  white-space: nowrap;
+}
+
+.lookup-note {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 .template-field {
   margin-top: 18px;
 }
@@ -2389,6 +2408,7 @@ blockquote {
   }
 
   .field-grid,
+  .linkedin-lookup,
   .upload-row,
   .metrics-row,
   .editor-split,

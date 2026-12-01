@@ -17,6 +17,29 @@ type AnalyzeProfileInput = {
   pdfText: string;
 };
 
+export type ApolloProfile = {
+  name: string;
+  role: string;
+  company: string;
+  linkedinUrl: string;
+  photoUrl: string;
+  profileText: string;
+  confidence: "high" | "medium";
+};
+
+export async function lookupApolloProfile(linkedinUrl: string): Promise<ApolloProfile> {
+  const response = await fetch("/api/apollo-profile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ linkedinUrl })
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw new Error(error?.error || `Apollo lookup failed with ${response.status}`);
+  }
+  return response.json();
+}
+
 export type ProfileAnalysis = {
   name: string;
   role: string;

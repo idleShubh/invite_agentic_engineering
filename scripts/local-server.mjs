@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import analyzeProfile from "../api/analyze-profile.js";
+import apolloProfile from "../api/apollo-profile.js";
 import generateProposal from "../api/generate-proposal.js";
 import guests from "../api/guests.js";
 import login from "../api/login.js";
@@ -22,6 +23,7 @@ const port = Number(process.env.PORT || 3000);
 
 const handlers = {
   "/api/analyze-profile": analyzeProfile,
+  "/api/apollo-profile": apolloProfile,
   "/api/generate-proposal": generateProposal,
   "/api/guests": guests,
   "/api/login": login,
