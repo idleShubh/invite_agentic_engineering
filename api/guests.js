@@ -11,7 +11,7 @@ export default async function handler(req, res) {
 
     if (req.method === "POST") {
       const guest = await readBody(req);
-      const rows = await writeGuestRow("guests", toRow(guest));
+      const rows = await insertGuestRow(toRow(guest));
       return json(res, 200, fromRow(rows[0]));
     }
 
@@ -42,6 +42,18 @@ export default async function handler(req, res) {
   } catch (error) {
     return json(res, 500, { error: error.message || "Guest request failed." });
   }
+}
+
+async function insertGuestRow(row) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const slug = attempt === 0 ? row.slug : `${row.slug}-${attempt + 1}`;
+    try {
+      return await writeGuestRow("guests", { ...row, slug });
+    } catch (error) {
+      if (!String(error?.message || "").includes('unique constraint "guests_slug_key"')) throw error;
+    }
+  }
+  throw new Error("Could not find an available proposal URL for this guest.");
 }
 
 async function fetchGuestRows() {
