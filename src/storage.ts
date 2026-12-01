@@ -77,7 +77,6 @@ export function slugify(input: string) {
 
 function normalizeGuest(guest: Guest): Guest {
   const defaults = defaultProposal(guest.name, guest.role, guest.company);
-  const hasOldDemoHeadline = guest.proposal.heroHeadline.includes("your ideas belong in front of the people");
   return {
     ...guest,
     email: guest.email || "",
@@ -89,32 +88,25 @@ function normalizeGuest(guest: Guest): Guest {
       strategy: {
         ...defaults.strategy,
         ...guest.proposal.strategy,
-        primaryMotivations:
-          guest.proposal.strategy?.primaryMotivations?.length
-            ? guest.proposal.strategy.primaryMotivations.map(cleanCopy)
-            : defaults.strategy.primaryMotivations
+        primaryMotivations: guest.proposal.strategy?.primaryMotivations ?? defaults.strategy.primaryMotivations
       },
-      heroHeadline: cleanCopy(hasOldDemoHeadline ? defaults.heroHeadline : guest.proposal.heroHeadline),
-      heroIntro:
-        guest.proposal.heroIntro.length > 260 ? defaults.heroIntro : cleanCopy(guest.proposal.heroIntro),
-      audienceQuote: cleanCopy(guest.proposal.audienceQuote || defaults.audienceQuote),
-      whyThem: cleanCopy(guest.proposal.whyThem || defaults.whyThem),
-      whyNow: cleanCopy(guest.proposal.whyNow || defaults.whyNow),
-      editorialThesis: cleanCopy(guest.proposal.editorialThesis || defaults.editorialThesis),
-      supportingAngles: (guest.proposal.supportingAngles || defaults.supportingAngles).map(cleanCopy),
-      researchSignals: (guest.proposal.researchSignals || defaults.researchSignals).map(cleanCopy),
-      observation: cleanCopy(guest.proposal.observation || defaults.observation),
-      sharpQuestion: cleanCopy(guest.proposal.sharpQuestion || defaults.sharpQuestion),
-      howTheyHelpUs: cleanCopy(guest.proposal.howTheyHelpUs || defaults.howTheyHelpUs),
-      howWeHelpThem: cleanCopy(guest.proposal.howWeHelpThem || defaults.howWeHelpThem),
-      reasons: (guest.proposal.reasons || defaults.reasons).map((reason) => ({
-        title: cleanCopy(reason.title),
-        body: cleanCopy(reason.body)
-      })),
-      topics: (guest.proposal.topics || defaults.topics).map(cleanCopy),
-      hostFit: cleanCopy(guest.proposal.hostFit || defaults.hostFit),
-      episodeTitle: cleanCopy(guest.proposal.episodeTitle || defaults.episodeTitle),
-      personalizedCta: cleanCopy(guest.proposal.personalizedCta || defaults.personalizedCta),
+      heroHeadline: guest.proposal.heroHeadline ?? defaults.heroHeadline,
+      heroIntro: guest.proposal.heroIntro ?? defaults.heroIntro,
+      audienceQuote: guest.proposal.audienceQuote ?? defaults.audienceQuote,
+      whyThem: guest.proposal.whyThem ?? defaults.whyThem,
+      whyNow: guest.proposal.whyNow ?? defaults.whyNow,
+      editorialThesis: guest.proposal.editorialThesis ?? defaults.editorialThesis,
+      supportingAngles: guest.proposal.supportingAngles ?? defaults.supportingAngles,
+      researchSignals: guest.proposal.researchSignals ?? defaults.researchSignals,
+      observation: guest.proposal.observation ?? defaults.observation,
+      sharpQuestion: guest.proposal.sharpQuestion ?? defaults.sharpQuestion,
+      howTheyHelpUs: guest.proposal.howTheyHelpUs ?? defaults.howTheyHelpUs,
+      howWeHelpThem: guest.proposal.howWeHelpThem ?? defaults.howWeHelpThem,
+      reasons: guest.proposal.reasons ?? defaults.reasons,
+      topics: guest.proposal.topics ?? defaults.topics,
+      hostFit: guest.proposal.hostFit ?? defaults.hostFit,
+      episodeTitle: guest.proposal.episodeTitle ?? defaults.episodeTitle,
+      personalizedCta: guest.proposal.personalizedCta ?? defaults.personalizedCta,
       previousEpisodes: defaults.previousEpisodes,
       hostPhotoUrl:
         !guest.proposal.hostPhotoUrl ||
@@ -123,10 +115,6 @@ function normalizeGuest(guest: Guest): Guest {
           : guest.proposal.hostPhotoUrl
     }
   };
-}
-
-function cleanCopy(value: string) {
-  return value.replace(/\u2014/g, ", ").replace(/\u2013/g, "-").replace(/\s+/g, " ").trim();
 }
 
 async function readApiJson(response: Response) {

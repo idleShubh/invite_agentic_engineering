@@ -6,6 +6,7 @@ import {
   BookOpen,
   CalendarDays,
   Check,
+  ChevronDown,
   Code2,
   Copy,
   ExternalLink,
@@ -14,7 +15,10 @@ import {
   Ghost,
   GraduationCap,
   Link,
+  LayoutGrid,
+  List,
   Loader2,
+  LogOut,
   Mic2,
   Moon,
   PencilLine,
@@ -39,6 +43,7 @@ import { Button } from "./components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./components/ui/sheet";
 import "./styles.css";
+import "./workspace.css";
 
 const siteName = "Agentic Engineering";
 const defaultSeoImage = "/agentic-engineering-logo.png";
@@ -67,6 +72,8 @@ type GeneratorDraft = {
 };
 
 type ProfileResearchState = Pick<GeneratorDraft, "recommendedTemplate" | "recommendationReason" | "researchSignals" | "confidence">;
+type SaveState = { status: "saving" | "saved" | "error"; message?: string };
+type PendingSave = { patch: Partial<Guest>; timer?: ReturnType<typeof setTimeout>; saving: boolean };
 
 const emptyGeneratorDraft: GeneratorDraft = {
   name: "",
@@ -89,6 +96,8 @@ function App() {
   const [authState, setAuthState] = useState<"checking" | "authenticated" | "anonymous">("checking");
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+  const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
+  const pendingSaves = useRef(new Map<string, PendingSave>());
   const [proposalGuest, setProposalGuest] = useState<Guest | undefined>();
   const [generatorDraft, setGeneratorDraft] = useState<GeneratorDraft>(emptyGeneratorDraft);
   const [pathname, setPathname] = useState(window.location.pathname);
@@ -166,6 +175,8 @@ function App() {
             onMove={updateGuest}
             onDelete={deleteGuest}
             onNavigate={navigate}
+            saveStates={saveStates}
+            onRetrySave={flushGuestSave}
           />
         </AppFrame>
       </>
@@ -181,7 +192,15 @@ function App() {
           path="/edit"
         />
         <AppFrame pathname={pathname} onNavigate={navigate}>
-          <EditPage guests={guests} selectedId={selectedId} onSelect={setSelectedId} onChange={updateGuest} />
+          <EditPage
+            guests={guests}
+            selectedId={selectedId}
+            onSelect={setSelectedId}
+            onChange={updateGuest}
+            saveStates={saveStates}
+            onRetrySave={flushGuestSave}
+            onNavigate={navigate}
+          />
         </AppFrame>
       </>
     );
@@ -203,6 +222,8 @@ function App() {
             onChange={updateGuest}
             onDelete={deleteGuest}
             onNavigate={navigate}
+            saveStates={saveStates}
+            onRetrySave={flushGuestSave}
           />
         </AppFrame>
       </>
@@ -226,17 +247,52 @@ function App() {
         guest.id === id ? { ...guest, ...patch, updatedAt: new Date().toISOString() } : guest
       )
     );
-    updateStoredGuest(id, patch)
-      .then((savedGuest) => {
-        setGuests((current) => current.map((guest) => (guest.id === id ? savedGuest : guest)));
-      })
-      .catch((error) => setLoadError(error instanceof Error ? error.message : "Could not save change."));
+    const pending = pendingSaves.current.get(id) || { patch: {}, saving: false };
+    pending.patch = { ...pending.patch, ...patch };
+    pendingSaves.current.set(id, pending);
+    setSaveStates((current) => ({ ...current, [id]: { status: "saving" } }));
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.timer = setTimeout(() => flushGuestSave(id), 450);
+  }
+
+  async function flushGuestSave(id: string) {
+    const pending = pendingSaves.current.get(id);
+    if (!pending || pending.saving || !Object.keys(pending.patch).length) return;
+    if (pending.timer) clearTimeout(pending.timer);
+    pending.timer = undefined;
+    const patch = pending.patch;
+    pending.patch = {};
+    pending.saving = true;
+    setSaveStates((current) => ({ ...current, [id]: { status: "saving" } }));
+    try {
+      await updateStoredGuest(id, patch);
+      pending.saving = false;
+      if (Object.keys(pending.patch).length) {
+        void flushGuestSave(id);
+      } else {
+        setSaveStates((current) => ({ ...current, [id]: { status: "saved" } }));
+      }
+    } catch (error) {
+      pending.saving = false;
+      pending.patch = { ...patch, ...pending.patch };
+      setSaveStates((current) => ({
+        ...current,
+        [id]: {
+          status: "error",
+          message: error instanceof Error ? error.message : "Could not save changes."
+        }
+      }));
+    }
   }
 
   async function deleteGuest(id: string) {
     const guest = guests.find((item) => item.id === id);
     if (!guest) return;
     if (!window.confirm(`Delete ${guest.name}? This removes the profile and public proposal link.`)) return;
+
+    const pending = pendingSaves.current.get(id);
+    if (pending?.timer) clearTimeout(pending.timer);
+    pendingSaves.current.delete(id);
 
     const previousGuests = guests;
     const nextGuests = guests.filter((item) => item.id !== id);
@@ -275,21 +331,8 @@ function App() {
         <section className="workspace">
           <header className="topbar">
             <div>
-              <p className="eyebrow">Guest outreach studio</p>
-              <h1>Personalized podcast proposals, tracked from reach out to done.</h1>
+              <h1>New proposal</h1>
             </div>
-            {selectedGuest ? (
-              <div className="topbar-actions">
-                <button className="secondary-link compact" onClick={() => navigate("/pipeline")}>
-                  <Users size={16} />
-                  Pipeline
-                </button>
-                <button className="secondary-link compact" onClick={() => navigate("/edit")}>
-                  <PencilLine size={16} />
-                  Edit
-                </button>
-              </div>
-            ) : null}
           </header>
 
           <section className="grid-two" id="generator">
@@ -317,11 +360,11 @@ function AppFrame({
   pathname: string;
   onNavigate: (path: string) => void;
 }) {
-  const [theme, setTheme] = useState(() => localStorage.getItem("ae-theme") || "dark");
+  const [theme, setTheme] = useState(() => localStorage.getItem("ae-workspace-theme") || "light");
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    localStorage.setItem("ae-theme", theme);
+    localStorage.setItem("ae-workspace-theme", theme);
   }, [theme]);
 
   return (
@@ -333,14 +376,14 @@ function AppFrame({
           </div>
           <div>
             <strong>Agentic Engineering</strong>
-            <span>Proposal Generator</span>
+            <span>Guest workspace</span>
           </div>
         </div>
-        <nav className="side-nav">
-          <button className={pathname === "/" ? "active" : ""} onClick={() => onNavigate("/")}>Generator</button>
-          <button className={pathname === "/edit" ? "active" : ""} onClick={() => onNavigate("/edit")}>Edit</button>
-          <button className={pathname === "/pipeline" ? "active" : ""} onClick={() => onNavigate("/pipeline")}>Pipeline</button>
-          <button className={pathname === "/ghosted" ? "active" : ""} onClick={() => onNavigate("/ghosted")}>Ghosted</button>
+        <nav className="side-nav" aria-label="Workspace">
+          <button className={pathname === "/edit" ? "active" : ""} aria-current={pathname === "/edit" ? "page" : undefined} onClick={() => onNavigate("/edit")}><FileText size={16} />Proposals</button>
+          <button className={pathname === "/pipeline" ? "active" : ""} aria-current={pathname === "/pipeline" ? "page" : undefined} onClick={() => onNavigate("/pipeline")}><Users size={16} />Pipeline</button>
+          <button className={pathname === "/" ? "active" : ""} aria-current={pathname === "/" ? "page" : undefined} onClick={() => onNavigate("/")}><Plus size={16} />Create</button>
+          <button className={pathname === "/ghosted" ? "active" : ""} aria-current={pathname === "/ghosted" ? "page" : undefined} onClick={() => onNavigate("/ghosted")}><Ghost size={16} />Ghosted</button>
         </nav>
         <div className="sidebar-footer">
           <div className="theme-switch" aria-label="Theme switcher">
@@ -353,8 +396,9 @@ function AppFrame({
               Dark
             </button>
           </div>
-          <button className="secondary-button logout-button" onClick={logout}>
-            Sign out
+          <button className="secondary-button logout-button" onClick={logout} title="Sign out" aria-label="Sign out">
+            <LogOut size={16} />
+            <span>Sign out</span>
           </button>
         </div>
       </aside>
@@ -692,9 +736,13 @@ function GeneratorCard({
   }
 
   async function generate() {
-    const safeName = name.trim() || "New Guest";
-    const safeRole = role.trim() || "Practitioner";
-    const safeCompany = company.trim() || "their team";
+    const safeName = name.trim();
+    const safeRole = role.trim();
+    const safeCompany = company.trim();
+    if (!safeName || !safeRole || !safeCompany) {
+      setError("Add the guest's name, role, and company before generating a proposal.");
+      return;
+    }
     setBusy("Generating proposal");
     setError("");
     try {
@@ -748,31 +796,14 @@ function GeneratorCard({
     <section className="panel generator-panel">
       <div className="panel-heading">
         <div>
-          <p className="eyebrow">Create proposal</p>
-          <h2>Upload profile, generate the page.</h2>
+          <h2>Guest details</h2>
+          <p>Name, role, and company are required.</p>
         </div>
-        <Sparkles size={22} />
-      </div>
-      <div className="upload-row upload-row-primary">
-        <label className="upload-drop">
-          <FileText size={18} />
-          <span>{pdfName || "LinkedIn PDF"}</span>
-          <input type="file" accept="application/pdf" onChange={(event) => handlePdf(event.target.files?.[0])} />
-        </label>
-        <label className="upload-drop">
-          <Upload size={18} />
-          <span>{photoUrl ? "Photo attached" : "Guest photo"}</span>
-          <input type="file" accept="image/*" onChange={(event) => handlePhoto(event.target.files?.[0])} />
-        </label>
       </div>
       <div className="field-grid">
         <label>
           Guest name
           <input value={name} onChange={(event) => setName(event.target.value)} placeholder="Anuj Kumar" />
-        </label>
-        <label>
-          LinkedIn URL
-          <input value={linkedinUrl} onChange={(event) => setLinkedinUrl(event.target.value)} placeholder="https://linkedin.com/in/..." />
         </label>
         <label>
           Role
@@ -782,28 +813,36 @@ function GeneratorCard({
           Company
           <input value={company} onChange={(event) => setCompany(event.target.value)} placeholder="AI Infra Co." />
         </label>
+        <label>
+          LinkedIn URL
+          <input value={linkedinUrl} onChange={(event) => setLinkedinUrl(event.target.value)} placeholder="https://linkedin.com/in/..." />
+        </label>
       </div>
-      <div className="template-selector" aria-label="Proposal template">
-        {proposalTemplates.map(({ template, promise }) => {
-          const Icon = templateIcon(template);
-          return (
-            <button
-              key={template}
-              className={selectedTemplate === template ? "active" : ""}
-              type="button"
-              onClick={() => setSelectedTemplate(template)}
-            >
-              <span className="template-title">
-                <Icon size={17} />
-                <strong>{template}</strong>
-              </span>
-              <span>{promise}</span>
-            </button>
-          );
-        })}
+      <div className="generator-subheading">
+        <h3>Profile context</h3>
+        <span>Optional</span>
       </div>
+      <div className="upload-row upload-row-primary">
+        <label className="upload-drop">
+          <FileText size={18} />
+          <span>{pdfName || "Add LinkedIn PDF"}</span>
+          <input type="file" accept="application/pdf" onChange={(event) => handlePdf(event.target.files?.[0])} />
+        </label>
+        <label className="upload-drop">
+          <Upload size={18} />
+          <span>{photoUrl ? "Photo attached" : "Add guest photo"}</span>
+          <input type="file" accept="image/*" onChange={(event) => handlePhoto(event.target.files?.[0])} />
+        </label>
+      </div>
+      <label className="template-field">
+        Invitation angle
+        <select value={selectedTemplate} onChange={(event) => setSelectedTemplate(event.target.value as ProposalTemplate)}>
+          {proposalTemplates.map(({ template }) => <option key={template}>{template}</option>)}
+        </select>
+        <span className="template-promise">{proposalTemplates.find(({ template }) => template === selectedTemplate)?.promise}</span>
+      </label>
       {pdfText ? <p className="extract-note">{pdfText.length.toLocaleString()} characters extracted from PDF.</p> : null}
-      {error ? <p className="error">{error}</p> : null}
+      {error ? <p className="error" role="alert">{error}</p> : null}
       <button className="primary-button wide" onClick={generate} disabled={Boolean(busy)}>
         {busy ? <Loader2 className="spin" size={16} /> : <Sparkles size={16} />}
         {busy || "Generate personalized proposal"}
@@ -1008,7 +1047,6 @@ function GuestInspector({
         <ExternalLink size={16} />
         Open proposal
       </a>
-      <ResearchSignalList signals={proposal.researchSignals} />
       <RecommendedTemplateCard template={proposal.strategy.template} reason={proposal.strategy.corePromise} />
     </section>
   );
@@ -1093,7 +1131,9 @@ function PipelinePage({
   onSelect,
   onMove,
   onDelete,
-  onNavigate
+  onNavigate,
+  saveStates,
+  onRetrySave
 }: {
   guests: Guest[];
   selectedId: string;
@@ -1101,8 +1141,12 @@ function PipelinePage({
   onMove: (id: string, patch: Partial<Guest>) => void;
   onDelete: (id: string) => void;
   onNavigate: (path: string) => void;
+  saveStates: Record<string, SaveState>;
+  onRetrySave: (id: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [view, setView] = useState<"list" | "board">("list");
+  const [statusFilter, setStatusFilter] = useState<PipelineStatus | "All">("All");
   const [draggingId, setDraggingId] = useState("");
   const [dropTarget, setDropTarget] = useState<PipelineStatus | "">("");
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -1110,17 +1154,16 @@ function PipelinePage({
   const celebrationTimer = useRef<number | undefined>(undefined);
   const normalizedQuery = query.trim().toLowerCase();
   const activeGuests = guests.filter((guest) => guest.status !== ghostedStatus);
+  const statusGuests = statusFilter === "All" ? activeGuests : activeGuests.filter((guest) => guest.status === statusFilter);
   const filteredGuests = normalizedQuery
-    ? activeGuests.filter((guest) =>
+    ? statusGuests.filter((guest) =>
         [guest.name, guest.role, guest.company, guest.email]
           .join(" ")
           .toLowerCase()
           .includes(normalizedQuery)
       )
-    : activeGuests;
+    : statusGuests;
   const selectedGuest = guests.find((guest) => guest.id === selectedId);
-  const bookedCount = activeGuests.filter((guest) => guest.status === "Booked").length;
-  const liveCount = activeGuests.filter((guest) => guest.published).length;
 
   function openGuest(id: string) {
     onSelect(id);
@@ -1151,27 +1194,62 @@ function PipelinePage({
       <header className="pipeline-hero">
         <div>
           <h1>Pipeline</h1>
-          <p>Drag guests between stages. Click any card for details, edits, and proposal actions.</p>
+          <p>{activeGuests.length} active guests across outreach.</p>
         </div>
+        <button className="primary-button" onClick={() => onNavigate("/")} aria-label="New proposal" title="New proposal"><Plus size={16} /><span>New proposal</span></button>
       </header>
 
       <div className="pipeline-toolbar">
         <div className="pipeline-search">
           <Search size={18} />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search guests, roles, companies..." />
+          <input aria-label="Search guests" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search guests, roles, companies..." />
         </div>
-        <div className="pipeline-stats">
-          <Stat value={activeGuests.length.toString()} label="Total guests" />
-          <Stat value={liveCount.toString()} label="Published" />
-          <Stat value={bookedCount.toString()} label="Booked" />
-          <button className="primary-button pipeline-new-button" onClick={() => onNavigate("/")}>
-            <Plus size={16} />
-            New proposal
-          </button>
+        <div className="pipeline-controls">
+          <label className="pipeline-filter">
+            <Filter size={16} />
+            <select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value as PipelineStatus | "All")}>
+              <option value="All">All statuses</option>
+              {pipelineStatuses.map((status) => <option key={status}>{status}</option>)}
+            </select>
+          </label>
+          <div className="view-switch" aria-label="Pipeline view">
+            <button className={view === "list" ? "active" : ""} onClick={() => setView("list")} aria-label="List view" title="List view"><List size={17} /></button>
+            <button className={view === "board" ? "active" : ""} onClick={() => setView("board")} aria-label="Board view" title="Board view"><LayoutGrid size={17} /></button>
+          </div>
         </div>
       </div>
 
-      <div className="pipeline-board">
+      <WorkspaceSaveError guests={guests} saveStates={saveStates} onRetrySave={onRetrySave} />
+
+      {normalizedQuery && !filteredGuests.length ? (
+        <div className="pipeline-no-results">
+          <span>No active guests match “{query.trim()}”.</span>
+          <button className="secondary-link compact" onClick={() => setQuery("")}>Clear search</button>
+        </div>
+      ) : null}
+
+      {view === "list" ? (
+        <div className="pipeline-list" role="table" aria-label="Outreach pipeline">
+          <div className="pipeline-list-head" role="row"><span>Guest</span><span>Status</span><span>Proposal</span><span>Actions</span></div>
+          {filteredGuests.map((guest) => (
+            <div className="pipeline-list-row" role="row" key={guest.id}>
+              <button className="pipeline-list-guest" onClick={() => openGuest(guest.id)}>
+                <img src={guest.photoUrl} alt="" />
+                <span><strong>{guest.name}</strong><small>{guest.role} · {guest.company}</small></span>
+              </button>
+              <select aria-label={`Status for ${guest.name}`} value={guest.status} onChange={(event) => onMove(guest.id, { status: event.target.value as PipelineStatus })}>
+                {[...pipelineStatuses, ghostedStatus].map((status) => <option key={status}>{status}</option>)}
+              </select>
+              <span className="pipeline-list-published">{guest.published ? "Live" : "Draft"} · {guest.viewed} views</span>
+              <div className="pipeline-row-actions">
+                <button aria-label={`Edit ${guest.name}`} title="Edit proposal" onClick={() => { onSelect(guest.id); onNavigate("/edit"); }}><PencilLine size={16} /></button>
+                <a aria-label={`Open proposal for ${guest.name}`} title="Open proposal" href={`/proposal/${guest.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={16} /></a>
+              </div>
+            </div>
+          ))}
+          {!filteredGuests.length ? <p className="pipeline-list-empty">No guests in this view.</p> : null}
+        </div>
+      ) : <div className="pipeline-board">
         {pipelineStatuses.map((status) => {
           const columnGuests = filteredGuests.filter((guest) => guest.status === status);
           return (
@@ -1201,7 +1279,16 @@ function PipelinePage({
                   className={`pipeline-card ${guest.id === selectedId ? "selected" : ""} ${guest.id === draggingId ? "dragging" : ""}`}
                   key={guest.id}
                   draggable
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${guest.name}, ${guest.company}, ${status}`}
                   onClick={() => openGuest(guest.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      openGuest(guest.id);
+                    }
+                  }}
                   onDragStart={(event) => {
                     setDraggingId(guest.id);
                     event.dataTransfer.effectAllowed = "move";
@@ -1224,15 +1311,18 @@ function PipelinePage({
                   </CardContent>
                 </Card>
               ))}
-              {!columnGuests.length ? <div className="pipeline-empty">Drop here</div> : null}
+              {!columnGuests.length ? <div className="pipeline-empty">{normalizedQuery ? "No matches" : "No guests"}</div> : null}
               </div>
             </div>
           );
         })}
-      </div>
+      </div>}
 
-      <div
+      {view === "board" ? (
+      <button
+        type="button"
         className={`ghosted-drop-zone ${dropTarget === ghostedStatus ? "drop-target" : ""}`}
+        onClick={() => onNavigate("/ghosted")}
         onDragOver={(event) => {
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
@@ -1248,7 +1338,8 @@ function PipelinePage({
       >
         <Ghost size={22} />
         <span>Ghosted</span>
-      </div>
+      </button>
+      ) : null}
 
       {celebration ? <PipelineCelebration type={celebration} /> : null}
 
@@ -1275,6 +1366,21 @@ function PipelinePage({
         </SheetContent>
       </Sheet>
     </section>
+  );
+}
+
+function WorkspaceSaveError({ guests, saveStates, onRetrySave }: {
+  guests: Guest[];
+  saveStates: Record<string, SaveState>;
+  onRetrySave: (id: string) => void;
+}) {
+  const failedGuest = guests.find((guest) => saveStates[guest.id]?.status === "error");
+  if (!failedGuest) return null;
+  return (
+    <div className="workspace-save-error" role="alert">
+      <span>Changes to {failedGuest.name} were not saved: {saveStates[failedGuest.id].message}</span>
+      <button onClick={() => onRetrySave(failedGuest.id)}>Retry save</button>
+    </div>
   );
 }
 
@@ -1314,7 +1420,9 @@ function GhostedPage({
   onSelect,
   onChange,
   onDelete,
-  onNavigate
+  onNavigate,
+  saveStates,
+  onRetrySave
 }: {
   guests: Guest[];
   selectedId: string;
@@ -1322,6 +1430,8 @@ function GhostedPage({
   onChange: (id: string, patch: Partial<Guest>) => void;
   onDelete: (id: string) => void;
   onNavigate: (path: string) => void;
+  saveStates: Record<string, SaveState>;
+  onRetrySave: (id: string) => void;
 }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const ghostedGuests = guests.filter((guest) => guest.status === ghostedStatus);
@@ -1341,32 +1451,28 @@ function GhostedPage({
         </div>
       </header>
 
+      <WorkspaceSaveError guests={guests} saveStates={saveStates} onRetrySave={onRetrySave} />
+
       {ghostedGuests.length ? (
-        <div className="ghosted-grid">
+        <div className="ghosted-list">
           {ghostedGuests.map((guest) => (
-            <Card
-              className={`pipeline-card ${guest.id === selectedId ? "selected" : ""}`}
+            <button
+              className="ghosted-row"
               key={guest.id}
               onClick={() => openGuest(guest.id)}
             >
-              <CardContent className="pipeline-card-content">
-                <Avatar>
-                  <AvatarImage src={guest.photoUrl} alt={guest.name} />
-                  <AvatarFallback>{initials(guest.name)}</AvatarFallback>
-                </Avatar>
-                <div>
-                  <h3>{guest.name}</h3>
-                  <p>{guest.company}</p>
-                </div>
-              </CardContent>
-            </Card>
+              <img src={guest.photoUrl} alt="" />
+              <span><strong>{guest.name}</strong><small>{guest.role} · {guest.company}</small></span>
+              <span className="ghosted-row-meta">{guest.published ? "Live" : "Draft"} · {guest.viewed} views</span>
+              <ArrowUpRight size={16} />
+            </button>
           ))}
         </div>
       ) : (
         <div className="empty-state ghosted-empty">
           <Ghost size={26} />
           <h2>No ghosted profiles yet.</h2>
-          <p>Drag a profile into the Ghosted drop zone from Pipeline when someone stops responding.</p>
+          <p>Change a guest's status to Ghosted from the Pipeline.</p>
         </div>
       )}
 
@@ -1580,14 +1686,22 @@ function EditPage({
   guests,
   selectedId,
   onSelect,
-  onChange
+  onChange,
+  saveStates,
+  onRetrySave,
+  onNavigate
 }: {
   guests: Guest[];
   selectedId: string;
   onSelect: (id: string) => void;
   onChange: (id: string, patch: Partial<Guest>) => void;
+  saveStates: Record<string, SaveState>;
+  onRetrySave: (id: string) => void;
+  onNavigate: (path: string) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [mobileView, setMobileView] = useState<"edit" | "preview">("edit");
   const selectedGuest = guests.find((guest) => guest.id === selectedId) ?? guests[0];
   const normalizedQuery = query.trim().toLowerCase();
   const filteredGuests = normalizedQuery
@@ -1603,30 +1717,33 @@ function EditPage({
     <section className="edit-page">
       <header className="edit-hero">
         <div>
-          <p className="eyebrow">Proposal editor</p>
-          <h1>Edit one proposal at a time.</h1>
-          <p>Select a guest, tune the copy, check the fixed podcast links, and open the live page when it is ready.</p>
+          <h1>Proposals</h1>
+          <p>{guests.length} guest invitations</p>
         </div>
-        {selectedGuest ? (
-          <a className="primary-button" href={`/proposal/${selectedGuest.slug}`} target="_blank">
-            <ExternalLink size={16} />
-            Open proposal
-          </a>
-        ) : null}
+        <button className="primary-button" onClick={() => onNavigate("/")} aria-label="New proposal" title="New proposal"><Plus size={16} /><span>New proposal</span></button>
       </header>
 
+      {selectedGuest ? (
+        <button className="mobile-guest-picker" onClick={() => setPickerOpen((open) => !open)} aria-expanded={pickerOpen}>
+          <img src={selectedGuest.photoUrl} alt="" />
+          <span><strong>{selectedGuest.name}</strong><small>{selectedGuest.company}</small></span>
+          <ChevronDown size={18} />
+        </button>
+      ) : null}
+
       <div className="edit-layout">
-        <aside className="proposal-picker">
+        <aside className={`proposal-picker ${pickerOpen ? "open" : ""}`}>
+          <div className="picker-title"><strong>Guests</strong><span>{guests.length}</span></div>
           <div className="picker-search">
             <Search size={17} />
-            <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a proposal..." />
+            <input aria-label="Search proposals" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search guests..." />
           </div>
           <div className="picker-list">
             {filteredGuests.map((guest) => (
               <button
                 className={`picker-card ${guest.id === selectedGuest?.id ? "active" : ""}`}
                 key={guest.id}
-                onClick={() => onSelect(guest.id)}
+                onClick={() => { onSelect(guest.id); setPickerOpen(false); setMobileView("edit"); }}
               >
                 <img src={guest.photoUrl} alt="" />
                 <span>
@@ -1640,12 +1757,25 @@ function EditPage({
           </div>
         </aside>
 
-        <div className="edit-main">
+        <div className="edit-workspace">
+          <div className="edit-view-switch" aria-label="Editor view">
+            <button className={mobileView === "edit" ? "active" : ""} onClick={() => setMobileView("edit")}><PencilLine size={16} /> Edit</button>
+            <button className={mobileView === "preview" ? "active" : ""} onClick={() => setMobileView("preview")}><FileText size={16} /> Preview</button>
+          </div>
+          <div className={`edit-main ${mobileView === "preview" ? "mobile-hidden" : ""}`}>
           {selectedGuest ? (
-            <ProposalEditor guest={selectedGuest} onChange={onChange} />
+            <ProposalEditor
+              key={selectedGuest.id}
+              guest={selectedGuest}
+              onChange={onChange}
+              saveState={saveStates[selectedGuest.id]}
+              onRetrySave={() => onRetrySave(selectedGuest.id)}
+            />
           ) : (
             <EmptyState />
           )}
+          </div>
+          {selectedGuest ? <LiveProposalPreview guest={selectedGuest} className={mobileView === "edit" ? "mobile-hidden" : ""} /> : null}
         </div>
       </div>
     </section>
@@ -1654,15 +1784,26 @@ function EditPage({
 
 function ProposalEditor({
   guest,
-  onChange
+  onChange,
+  saveState,
+  onRetrySave
 }: {
   guest: Guest;
   onChange: (id: string, patch: Partial<Guest>) => void;
+  saveState?: SaveState;
+  onRetrySave: () => void;
 }) {
+  const [activeTab, setActiveTab] = useState<"invitation" | "episode" | "value" | "closing">("invitation");
   const proposal = withProposalDefaults(guest.proposal, guest.name, guest.role, guest.company);
+  const frame = proposalFrameForTemplate(proposal.strategy.template);
+  const reasons = proposalReasonsForTemplate(proposal.reasons, frame, proposal.strategy.template);
 
   function updateProposal(patch: Partial<ProposalContent>) {
     onChange(guest.id, { proposal: { ...proposal, ...patch } });
+  }
+
+  function updateReason(index: number, field: "title" | "body", value: string) {
+    updateProposal({ reasons: reasons.map((reason, reasonIndex) => reasonIndex === index ? { ...reason, [field]: value } : reason) });
   }
 
   async function handleHostPhoto(file?: File) {
@@ -1672,136 +1813,100 @@ function ProposalEditor({
 
   return (
     <section className="panel editor-panel" id="proposal">
-      <div className="panel-heading">
-        <div>
-          <p className="eyebrow">Proposal copy</p>
-          <h2>Edit before sharing.</h2>
-        </div>
-        <Mic2 size={22} />
+      <div className="editor-guest-heading">
+        <img src={guest.photoUrl} alt="" />
+        <div><h2>{guest.name}</h2><p>{guest.role} · {guest.company}</p></div>
+        <span className={`editor-publish-state ${guest.published ? "live" : ""}`}>{guest.published ? "Live" : "Draft"}</span>
       </div>
-      <label>
-        Hero headline
-        <input value={proposal.heroHeadline} onChange={(event) => updateProposal({ heroHeadline: event.target.value })} />
-      </label>
-      <label>
-        Crisp researched intro
-        <textarea value={proposal.heroIntro} onChange={(event) => updateProposal({ heroIntro: event.target.value })} />
-      </label>
-      <div className="editor-split">
-        <label>
-          Proposal strategy
-          <select
-            value={proposal.strategy.template}
-            onChange={(event) =>
-              updateProposal({
-                strategy: {
-                  ...proposal.strategy,
-                  template: event.target.value as ProposalContent["strategy"]["template"]
-                }
-              })
-            }
-          >
-            {[
-              "Distribution",
-              "Technical Legacy",
-              "Operator's Field Report",
-              "Research Exchange",
-              "Category Builder",
-              "Founding Voice"
-            ].map((template) => (
-              <option key={template}>{template}</option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Core promise
-          <input
-            value={proposal.strategy.corePromise}
-            onChange={(event) =>
-              updateProposal({ strategy: { ...proposal.strategy, corePromise: event.target.value } })
-            }
-          />
-        </label>
-      </div>
-      <label>
-        Why them
-        <textarea value={proposal.whyThem} onChange={(event) => updateProposal({ whyThem: event.target.value })} />
-      </label>
-      <label>
-        Why now
-        <textarea value={proposal.whyNow} onChange={(event) => updateProposal({ whyNow: event.target.value })} />
-      </label>
-      <label>
-        Editorial thesis
-        <textarea value={proposal.editorialThesis} onChange={(event) => updateProposal({ editorialThesis: event.target.value })} />
-      </label>
-      <label>
-        Supporting angles
-        <textarea
-          value={proposal.supportingAngles.join("\n")}
-          onChange={(event) => updateProposal({ supportingAngles: event.target.value.split("\n").filter(Boolean) })}
-        />
-      </label>
-      <label>
-        Research signals
-        <textarea
-          value={proposal.researchSignals.join("\n")}
-          onChange={(event) => updateProposal({ researchSignals: event.target.value.split("\n").filter(Boolean) })}
-        />
-      </label>
-      <label>
-        Observation
-        <textarea value={proposal.observation} onChange={(event) => updateProposal({ observation: event.target.value })} />
-      </label>
-      <label>
-        Sharp question
-        <textarea value={proposal.sharpQuestion} onChange={(event) => updateProposal({ sharpQuestion: event.target.value })} />
-      </label>
-      <div className="editor-split">
-        <label>
-          How they help us
-          <textarea value={proposal.howTheyHelpUs} onChange={(event) => updateProposal({ howTheyHelpUs: event.target.value })} />
-        </label>
-        <label>
-          How we help them
-          <textarea value={proposal.howWeHelpThem} onChange={(event) => updateProposal({ howWeHelpThem: event.target.value })} />
-        </label>
-      </div>
-      <label>
-        Episode title
-        <input value={proposal.episodeTitle} onChange={(event) => updateProposal({ episodeTitle: event.target.value })} />
-      </label>
-      <div className="editor-split">
-        {proposal.previousEpisodes.map((episode, index) => (
-          <div className="nested-editor" key={index}>
-            <p className="eyebrow">Fixed podcast {index + 1}</p>
-            <strong>{episode.title}</strong>
-            <span>{episode.guest}</span>
-            <a href={episode.url} target="_blank">{episode.url}</a>
-          </div>
+      <div className="editor-tabs" role="tablist" aria-label="Proposal sections">
+        {([
+          ["invitation", "Invitation"],
+          ["episode", "Episode"],
+          ["value", "Value"],
+          ["closing", "Closing"]
+        ] as const).map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={activeTab === id} className={activeTab === id ? "active" : ""} onClick={() => setActiveTab(id)}>{label}</button>
         ))}
       </div>
-      <label className="upload-drop host-upload">
-        <Upload size={18} />
-        <span>{proposal.hostPhotoUrl ? "Replace Prasad photo" : "Upload Prasad photo"}</span>
-        <input type="file" accept="image/*" onChange={(event) => handleHostPhoto(event.target.files?.[0])} />
-      </label>
-      <label>
-        What we'd cover
-        <textarea
-          value={proposal.topics.join("\n")}
-          onChange={(event) => updateProposal({ topics: event.target.value.split("\n").filter(Boolean) })}
-        />
-      </label>
-      <label>
-        Your Host section copy
-        <textarea value={proposal.hostFit} onChange={(event) => updateProposal({ hostFit: event.target.value })} />
-      </label>
-      <label>
-        CTA
-        <textarea value={proposal.personalizedCta} onChange={(event) => updateProposal({ personalizedCta: event.target.value })} />
-      </label>
+      <div className={`editor-save-state ${saveState?.status || "saved"}`} role="status" aria-live="polite">
+        {saveState?.status === "saving" ? <><Loader2 size={14} className="spin" /> Saving changes...</> : null}
+        {saveState?.status === "error" ? (
+          <>
+            <span>Changes not saved: {saveState.message}</span>
+            <button type="button" onClick={onRetrySave}>Retry save</button>
+          </>
+        ) : null}
+        {!saveState || saveState.status === "saved" ? <><Check size={14} /> All changes saved</> : null}
+      </div>
+      <div className="editor-fields" role="tabpanel">
+        {activeTab === "invitation" ? <>
+          <label>Headline<input value={proposal.heroHeadline} onChange={(event) => updateProposal({ heroHeadline: event.target.value })} /></label>
+          <label>Researched intro<textarea value={proposal.heroIntro} onChange={(event) => updateProposal({ heroIntro: event.target.value })} /></label>
+          <div className="editor-split">
+            <label>Proposal strategy<select value={proposal.strategy.template} onChange={(event) => updateProposal({ strategy: { ...proposal.strategy, template: event.target.value as ProposalTemplate } })}>{proposalTemplates.map(({ template }) => <option key={template}>{template}</option>)}</select></label>
+            <label>Room promise<input value={proposal.strategy.corePromise} onChange={(event) => updateProposal({ strategy: { ...proposal.strategy, corePromise: event.target.value } })} /></label>
+          </div>
+          <details className="internal-notes"><summary>Internal invitation notes</summary><div>
+            <label>Why them<textarea value={proposal.whyThem} onChange={(event) => updateProposal({ whyThem: event.target.value })} /></label>
+            <label>Why now<textarea value={proposal.whyNow} onChange={(event) => updateProposal({ whyNow: event.target.value })} /></label>
+          </div></details>
+        </> : null}
+        {activeTab === "episode" ? <>
+          <label>Episode title<input value={proposal.episodeTitle} onChange={(event) => updateProposal({ episodeTitle: event.target.value })} /></label>
+          <label>Editorial thesis<textarea value={proposal.editorialThesis} onChange={(event) => updateProposal({ editorialThesis: event.target.value })} /></label>
+          <label>What we'd cover <span className="field-hint">One topic per line</span><textarea value={proposal.topics.join("\n")} onChange={(event) => updateProposal({ topics: event.target.value.split("\n").filter(Boolean) })} /></label>
+          <label>Research signals <span className="field-hint">One signal per line</span><textarea value={proposal.researchSignals.join("\n")} onChange={(event) => updateProposal({ researchSignals: event.target.value.split("\n").filter(Boolean) })} /></label>
+          <label>Sharp question<textarea value={proposal.sharpQuestion} onChange={(event) => updateProposal({ sharpQuestion: event.target.value })} /></label>
+          <details className="internal-notes"><summary>Internal episode notes</summary><div>
+            <label>Supporting angles <span className="field-hint">One angle per line</span><textarea value={proposal.supportingAngles.join("\n")} onChange={(event) => updateProposal({ supportingAngles: event.target.value.split("\n").filter(Boolean) })} /></label>
+            <label>Observation<textarea value={proposal.observation} onChange={(event) => updateProposal({ observation: event.target.value })} /></label>
+          </div></details>
+        </> : null}
+        {activeTab === "value" ? <>
+          <div className="editor-field-group"><h3>Three reasons to join</h3>
+            {reasons.map((reason, index) => <div className="editor-reason" key={index}>
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              <label>Reason title<input value={reason.title} onChange={(event) => updateReason(index, "title", event.target.value)} /></label>
+              <label>Reason copy<textarea value={reason.body} onChange={(event) => updateReason(index, "body", event.target.value)} /></label>
+            </div>)}
+          </div>
+          <details className="internal-notes"><summary>Internal value notes</summary><div className="editor-split">
+            <label>How they help us<textarea value={proposal.howTheyHelpUs} onChange={(event) => updateProposal({ howTheyHelpUs: event.target.value })} /></label>
+            <label>How we help them<textarea value={proposal.howWeHelpThem} onChange={(event) => updateProposal({ howWeHelpThem: event.target.value })} /></label>
+          </div></details>
+        </> : null}
+        {activeTab === "closing" ? <>
+          <label>Closing invitation<textarea value={proposal.personalizedCta} onChange={(event) => updateProposal({ personalizedCta: event.target.value })} /></label>
+          <label>Your Host section copy<textarea value={proposal.hostFit} onChange={(event) => updateProposal({ hostFit: event.target.value })} /></label>
+          <label className="upload-drop host-upload"><Upload size={18} /><span>Replace host photo</span><input type="file" accept="image/*" onChange={(event) => handleHostPhoto(event.target.files?.[0])} /></label>
+          <div className="editor-field-group"><h3>Shared episode links</h3><p>These are the same for every proposal.</p>
+            {proposal.previousEpisodes.map((episode, index) => <a className="shared-episode" key={index} href={episode.url} target="_blank" rel="noreferrer"><span>{episode.title}<small>{episode.guest}</small></span><ExternalLink size={15} /></a>)}
+          </div>
+        </> : null}
+      </div>
     </section>
+  );
+}
+
+function LiveProposalPreview({ guest, className = "" }: { guest: Guest; className?: string }) {
+  const proposal = withProposalDefaults(guest.proposal, guest.name, guest.role, guest.company);
+  return (
+    <aside className={`live-preview ${className}`} aria-label="Invitation preview">
+      <div className="live-preview-heading"><strong>Live preview</strong><span>{guest.published ? "Published" : "Draft"}</span></div>
+      <div className="live-preview-document">
+        <div className="live-preview-brand"><span>AE</span><strong>Agentic Engineering</strong></div>
+        <div className="live-preview-guest"><img src={guest.photoUrl} alt="" /><span><strong>{guest.name}</strong><small>{guest.role} · {guest.company}</small></span></div>
+        <h3>{proposal.heroHeadline}</h3>
+        <p>{proposal.heroIntro}</p>
+        <hr />
+        <h4>Why this conversation</h4>
+        <p>{proposal.whyThem}</p>
+        <hr />
+        <h4>{proposal.episodeTitle}</h4>
+        <p>{proposal.editorialThesis}</p>
+      </div>
+      <a className="preview-open-link" href={`/proposal/${guest.slug}`} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Open full proposal</a>
+    </aside>
   );
 }
 
@@ -1906,7 +2011,7 @@ function ProposalPage({ guest, onViewed }: { guest?: Guest; onViewed: () => void
             );
           })}
         </div>
-        <blockquote>{proposalFrame.positioningQuote || proposal.audienceQuote}</blockquote>
+        <blockquote>{proposal.strategy.corePromise || proposalFrame.positioningQuote || proposal.audienceQuote}</blockquote>
       </ProposalBand>
 
       <ProposalBand label={proposalFrame.reasonLabel} title={proposalFrame.reasonTitle}>
@@ -1964,17 +2069,37 @@ function ProposalPage({ guest, onViewed }: { guest?: Guest; onViewed: () => void
         <div className="host-card">
           <img src={proposal.hostPhotoUrl} alt="Prasad Pilla" />
           <div className="host-profile">
-            <h3>Prasad Pilla</h3>
-            <p className="host-role">Host · Founder & CEO, Supatest</p>
+            <div className="host-heading">
+              <span>Operator profile</span>
+              <h3>Prasad Pilla</h3>
+            </div>
+            <p className="host-role">Co-founder, Aiden & Supatest AI</p>
+            <div className="host-copy">
+              <p>
+                Prasad is a 2x founder with 10+ years building and scaling engineering systems across fintech,
+                IoT, and enterprise infrastructure.
+              </p>
+              <p>
+                Previously at Gojek, he helped retain $10M+ in licensing through regulatory audits and built a
+                product from scratch. He has shipped from zero to thousands of users, managed teams, and
+                operated where the stakes were real.
+              </p>
+              <p className="host-fit-copy">{proposal.hostFit}</p>
+            </div>
             <div className="host-tags">
-              <span>2x Founder</span>
-              <span>CEO, Supatest</span>
-              <span>AI coding nerd</span>
-              <span>Host, Agentic Engineering</span>
+              <span>Co-founder, Aiden</span>
+              <span>Co-founder, Supatest AI</span>
+              <span>Ex-Gojek EM</span>
+              <span>$10M+ licensing retained</span>
+              <span>Fintech · IoT · Infra</span>
             </div>
             <div className="host-socials">
-              <a href="https://x.com/prasad_pilla" target="_blank">X @prasad_pilla</a>
-              <a href="https://www.linkedin.com/in/prasadpilla/" target="_blank">in LinkedIn</a>
+              <a className="host-social-link" href="https://x.com/prasad_pilla" target="_blank" rel="noreferrer">
+                X @prasad_pilla <ExternalLink size={14} />
+              </a>
+              <a className="host-social-link" href="https://www.linkedin.com/in/prasadpilla/" target="_blank" rel="noreferrer">
+                in LinkedIn <ExternalLink size={14} />
+              </a>
             </div>
           </div>
         </div>
